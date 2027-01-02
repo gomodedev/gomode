@@ -21,6 +21,8 @@
 
 ## Fixes
 
+- During a call, the Android app and the glasses name the service's tool that runs, such as `tasks_list`. Before, they
+  showed `dispatch_service_tool` or `query_service_tool` for each one.
 - A call dialed from the car while Android denies Go Mode the microphone opens Go Mode, which says so. Before, the call
   just ended.
 - The alert of a call started from the glasses no longer replaces the glasses' own notification.

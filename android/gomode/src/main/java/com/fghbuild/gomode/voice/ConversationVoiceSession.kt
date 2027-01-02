@@ -10,6 +10,7 @@ import com.fghbuild.gomode.errors.describeError
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Widget
+import com.fghbuild.gomode.service.calledToolName
 import com.fghbuild.voicegateway.sdk.v3.ToolCall
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CancellationException
@@ -217,7 +218,7 @@ internal abstract class ConversationVoiceSession(
         // Pin this call to its conversation before native/frontend dispatch can suspend.
         val sessionID = conversationID
         try {
-            voiceState.update { it.withToolCall(name) }
+            voiceState.update { it.withToolCall(calledToolName(name, call.args)) }
             val native =
                 executeNativeVoiceTool(
                     name,

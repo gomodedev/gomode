@@ -286,7 +286,7 @@ class MixedSpeechSessionTest {
             )
             awaitFixture { it.getJSONArray("mcpToolCalls").length() > calls }
             assertEquals("fixture_lookup", fixtureStats().getJSONArray("mcpToolCalls").getString(calls))
-            awaitState(session) { it.activeTool == QUERY_TOOL }
+            awaitState(session) { it.activeTool == "fixture_lookup" }
             fixtureRequest("/fixture/cancel", "POST", """{"id":"query-lookup"}""")
             awaitFixture { it.getJSONArray("mcpToolCallsCancelled").length() > cancelled }
             awaitState(session) { it.activeTool == null }

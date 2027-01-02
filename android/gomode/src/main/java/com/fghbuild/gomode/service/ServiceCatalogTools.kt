@@ -23,6 +23,9 @@ import com.fghbuild.gomode.voice.ToolCallValidator
 import com.fghbuild.mcp.sdk.v1.ToolAnnotations
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 private const val SERVER_ID_HINT =
     "Omit server_id, or pass the active server's ID to fail if the active server changed."
@@ -35,6 +38,19 @@ internal const val READ_RESOURCE_TOOL = "read_service_resource"
 /** The catalog tool that calls MCP tool [tool]: [QUERY_TOOL] when it is read-only, else [DISPATCH_TOOL]. */
 internal fun catalogDispatcher(tool: ToolDescriptor): String =
     if (tool.annotations?.readOnlyHint == true) QUERY_TOOL else DISPATCH_TOOL
+
+/**
+ * The tool that a model's call of [name] with [args] runs: the service's own tool for a catalog dispatcher,
+ * else [name]. The arguments are not validated yet, so a dispatcher without a tool name keeps its own.
+ */
+internal fun calledToolName(
+    name: String,
+    args: JsonElement?,
+): String {
+    if (name != DISPATCH_TOOL && name != QUERY_TOOL) return name
+    val tool = (args as? JsonObject)?.get("tool") as? JsonPrimitive
+    return tool?.takeIf { it.isString && it.content.isNotBlank() }?.content ?: name
+}
 
 /**
  * The catalog tools of a model session. [query] adds [QUERY_TOOL] and the call_with guidance that

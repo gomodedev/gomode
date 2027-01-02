@@ -93,6 +93,20 @@ class ServiceCatalogTest {
     }
 
     @Test
+    fun `a dispatched call is named for the service tool, and a malformed one for its dispatcher`() {
+        fun named(
+            name: String,
+            args: String,
+        ) = calledToolName(name, Json.parseToJsonElement(args))
+        assertEquals("tasks_list", named(DISPATCH_TOOL, """{"kind":"mcp","tool":"tasks_list","arguments":{}}"""))
+        assertEquals("tasks_list", named(QUERY_TOOL, """{"tool":"tasks_list","arguments":{}}"""))
+        assertEquals("rename", named("rename", """{"tool":"hammer"}"""))
+        for (args in listOf("{}", "[]", "null", """{"tool":""}""", """{"tool":3}""", """{"tool":{}}""")) {
+            assertEquals(DISPATCH_TOOL, named(DISPATCH_TOOL, args))
+        }
+    }
+
+    @Test
     fun routeChangeRetiresIdleStreamsAndKeepsTheHostedIdentity() =
         runTest {
             Fixture("Network").use { fixture ->

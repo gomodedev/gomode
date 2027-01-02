@@ -247,7 +247,7 @@ class ProviderMediaSessionTest {
             Log.i("ProviderMediaSessionTest", "usage: ${state.usage?.totals}")
             assertTrue("No speech.started: $speech", "speech.started" in speech)
             assertTrue("No speech.ended: $speech", "speech.ended" in speech)
-            assertTrue("No catalog dispatch: ${state.toolHistory}", state.toolHistory.any { it.name == DISPATCH_TOOL })
+            assertTrue("No tool call: ${state.toolHistory}", state.toolHistory.any { it.name == SECRET_WORD_TOOL })
             assertTrue("No MCP call: $calls", (0 until calls.length()).any { calls.getString(it) == SECRET_WORD_TOOL })
             capturePanel(session, "provider-media-live.png")
         }
