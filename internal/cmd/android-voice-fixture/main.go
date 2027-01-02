@@ -20,9 +20,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -782,8 +784,6 @@ func (f *fixture) handleDrop(w http.ResponseWriter, _ *http.Request) {
 // run serves the synthetic gateway on addr and the production gateway on
 // productionAddr until ctx ends or a server fails.
 func run(ctx context.Context, f *fixture, addr, productionAddr string) (err error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -832,7 +832,11 @@ func main() {
 	log := slog.New(productionRecorder{Handler: slog.NewTextHandler(os.Stderr, nil), fixture: f})
 	slog.SetDefault(log)
 	f.log = log
-	if err := run(context.Background(), f, *addr, *productionAddr); err != nil {
+	// The runner stops the fixture with SIGTERM; run then removes its directory.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, f, *addr, *productionAddr)
+	stop()
+	if err != nil {
 		log.Error("android-voice-fixture", "err", err)
 		os.Exit(1)
 	}
